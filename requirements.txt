@@ -3,3 +3,4 @@ numpy
 yfinance>=0.2.50
 requests
 pyarrow
+lightgbm>=4.0
