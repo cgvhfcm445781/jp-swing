@@ -30,7 +30,7 @@ def add_global(p):
     on = align_to_jp(f[keep], nxt.values); on.index = nxt.index; on.columns = ["on_" + c for c in on.columns]
     return p.merge(on, left_on="date", right_index=True, how="left")
 def feats(p):
-    return BASE + ["d_tl","tl_slope","d_hz","wd","rev_op","yoy_op","prog","guide_g","days_since_ev","is_rev","logval","S33c"] + [c for c in p.columns if c.startswith("on_")]
+    return BASE + ["d_tl","tl_slope","d_hz","wd","rev_op","yoy_op","prog","guide_g","days_since_ev","is_rev","logval","S33c"] + [c for c in p.columns if c.startswith("on_") or c.startswith("td_")]
 def prepare():
     p = pd.read_parquet("data/jq_panel.parquet")
     p = p[(p.val20 > 1e8) & (p.r1.abs() < 0.5) & p.close.gt(0)]

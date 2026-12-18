@@ -122,7 +122,7 @@ def main():
     # ---- 買い判定（週1回・3銘柄）----
     wk = pd.Timestamp(today).to_period("W")
     bought_this_week = any(pd.Timestamp(x["signal_date"]).to_period("W") == wk or pd.Timestamp(x.get("buy_date", x["signal_date"])).to_period("W") == wk
-                           for x in state["positions"] + state["history"] if x.get("strategy") != "crash")
+                           for x in state["positions"] + state["history"] if x.get("strategy") not in ("crash", "sector"))
     weekly_on = os.environ.get("WEEKLY_MODEL") == "1"
     if not weekly_on:
         lines.append("📝 週次モデル（参考・成績集計なし）上位: " + " / ".join(f"{r.ticker} {r.name}" for r in q.head(3).itertuples())
@@ -142,15 +142,22 @@ def main():
     ix = yf.download(["^N225", "1321.T"], period="1mo", progress=False, auto_adjust=True)["Close"]
     nr = ix["^N225"].dropna().pct_change().combine_first(ix["1321.T"].dropna().pct_change())
     n225_r1 = float(nr.get(last, np.nan))
-    if p.c_f15max10.iloc[0] > 0.05 and p.c_brdmin10.iloc[0] < 0.30 and n225_r1 > 0.015:
-        held = {x["ticker"] for x in keep}
-        c = p[(p.rk_val <= 400) & (p.val20 > 3e8) & (p.d_ma25 < -0.20) & (~p.ticker.isin(held))].sort_values("d_ma25").head(5)
+    held = {x["ticker"] for x in keep}
+    cands = []
+    if p.c_f15max10.iloc[0] > 0.05 and p.c_brdmin10.iloc[0] < 0.30 and n225_r1 > 0.015:     # 市場全体の暴落反発
+        c = p[(p.rk_val <= 400) & (p.val20 > 3e8) & (p.d_ma25 < -0.20)].sort_values("d_ma25").head(5); cands.append(c.assign(why="市場暴落反発"))
+    u = p[(p.val20 > 3e8) & p.S33.notna() & (p.S33 != "9999")].copy()                         # 業種の急落反発
+    g = u.groupby("S33"); u["sec_d25"] = g.d_ma25.transform("median"); u["sec_r1"] = g.r1.transform("median"); u["sec_n"] = g.d_ma25.transform("size")
+    sec = u[(u.sec_n >= 8) & (u.sec_d25 < -0.08) & (u.sec_r1 > 0.03) & (u.d_ma25 < -0.15)].sort_values("d_ma25").head(3)
+    if len(sec): cands.append(sec.assign(why="業種急落反発"))
+    if cands:
+        c = pd.concat(cands).drop_duplicates("ticker"); c = c[~c.ticker.isin(held)]
         if len(c):
-            lines.append("🚨 **暴落反発シグナル（寄付で買い・各 資金の1/10目安）** 利確+3%/逆指値-10%/最長10日")
+            lines.append("🚨 **反発シグナル（寄付で買い・各 資金の1/10目安）** 約定後 買値-10%に逆指値 / 終値+3%で翌朝売り / 最長10日")
             mn = margin_note(list(c.ticker))
             for r in c.itertuples():
-                lines.append(f"・{r.ticker} {r.name} 25日線乖離{r.d_ma25:+.1%}{mn[r.ticker]} https://kabutan.jp/stock/news?code={r.ticker[:4]}")
-                keep.append({"ticker": r.ticker, "name": r.name, "signal_date": last.strftime("%Y-%m-%d"), "buy_date": today, "tp": 0.03, "strategy": "crash"})
+                lines.append(f"・[{r.why}] {r.ticker} {r.name} 25日線乖離{r.d_ma25:+.1%}{mn[r.ticker]} https://kabutan.jp/stock/news?code={r.ticker[:4]}")
+                keep.append({"ticker": r.ticker, "name": r.name, "signal_date": last.strftime("%Y-%m-%d"), "buy_date": today, "tp": 0.03, "strategy": "crash" if r.why == "市場暴落反発" else "sector"})
     lines.append(f"市場: 25日線上の銘柄比率(10日最小) {p.c_brdmin10.iloc[0]:.0%} / 投げ売り比率(10日最大) {p.c_f15max10.iloc[0]:.1%} / 日経 {n225_r1:+.2%}")
     try: jpx_margin.update()          # 信用残の履歴を毎日蓄積（将来の検証用）
     except Exception as ex: print("margin update failed", ex)

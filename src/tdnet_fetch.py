@@ -2,7 +2,10 @@
 import os, time, json, requests, pandas as pd
 os.makedirs("data/tdnet", exist_ok=True)
 days = pd.bdate_range("2021-12-20", pd.Timestamp.today())
-for d in days[::-1]:
+import sys
+order = sys.argv[1] if len(sys.argv) > 1 else "rev"
+seq = days[::-1] if order == "rev" else (days if order == "fwd" else list(days[len(days)//2:]) )
+for d in seq:
     f = f"data/tdnet/{d:%Y%m%d}.parquet"
     if os.path.exists(f): continue
     for a in range(5):
