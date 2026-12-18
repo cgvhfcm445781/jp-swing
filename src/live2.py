@@ -18,6 +18,7 @@ from global_fetch import fetch as gfetch
 from wf_global import GK
 from track import fill_prices, summary
 from live import discord
+import jpx_margin
 P = dict(gate_q=0.70, k=3, min_val=1e9, take_profit=0.03, stop_loss=0.10, max_hold=10)
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 STATE = os.path.join(ROOT, "state", "positions2.json"); HIST = os.path.join(ROOT, "state", "score_hist.json")
@@ -52,6 +53,24 @@ def build_live_panel(today):
     p["wd"] = p.date.dt.dayofweek; p["logval"] = np.log10(p.val20); p["S33c"] = pd.to_numeric(p.S33, errors="coerce"); p["is_rev"] = p.is_rev.astype(float)
     p["name"] = p.ticker.map(names)
     return p, last, on
+def margin_note(tickers):
+    """信用残（JPX日次PDF）と規制・日々公表の警告"""
+    try:
+        jpx_margin.update(); reg = jpx_margin.regulated(); mg = jpx_margin.latest(1)
+        mg = mg.assign(ticker=mg.code.str[:4] + ".T").set_index("ticker")
+    except Exception as ex:
+        return {t: "" for t in tickers}
+    out = {}
+    for t in tickers:
+        s = []
+        if t in mg.index:
+            r = mg.loc[t]; r = r.iloc[0] if isinstance(r, pd.DataFrame) else r
+            ratio = r.buy / r.sell if r.sell else float("inf")
+            s.append(f"信用倍率{ratio:.1f}倍" if ratio != float("inf") else "売残なし")
+            if r.buy_ratio is not None and r.buy_ratio == r.buy_ratio: s.append(f"買残/上場株{r.buy_ratio:.1f}%")
+        if t in reg: s.append(f"⚠️{reg[t]}銘柄")
+        out[t] = (" [" + " / ".join(s) + "]") if s else ""
+    return out
 def main():
     today = os.environ.get("RUN_DATE") or (dt.datetime.utcnow() + dt.timedelta(hours=9)).strftime("%Y-%m-%d")
     if today not in calendar(today, today): print("休場日", today); return
@@ -111,8 +130,9 @@ def main():
     elif not bought_this_week and top_avg >= thr:
         held = {x["ticker"] for x in keep}; picks = q[~q.ticker.isin(held)].head(P["k"])
         lines.append("🟢 **寄付で買い（各銘柄 資金の1/6目安）→ 約定後すぐ買値の-10%に逆指値**")
+        mn = margin_note(list(picks.ticker))
         for r in picks.itertuples():
-            lines.append(f"・{r.ticker} {r.name} 前日終値{r.close:,.0f} スコア{r.score:+.3f} https://kabutan.jp/stock/news?code={r.ticker[:4]}")
+            lines.append(f"・{r.ticker} {r.name} 前日終値{r.close:,.0f} スコア{r.score:+.3f}{mn[r.ticker]} https://kabutan.jp/stock/news?code={r.ticker[:4]}")
             # signal_date=前営業日 → 約定は今日の寄付（track.next_openで翌営業日寄付=今日）
             keep.append({"ticker": r.ticker, "name": r.name, "signal_date": last.strftime("%Y-%m-%d"), "buy_date": today})
     elif bought_this_week: lines.append("週次モデル: 今週は購入済み")
@@ -127,10 +147,13 @@ def main():
         c = p[(p.rk_val <= 400) & (p.val20 > 3e8) & (p.d_ma25 < -0.20) & (~p.ticker.isin(held))].sort_values("d_ma25").head(5)
         if len(c):
             lines.append("🚨 **暴落反発シグナル（寄付で買い・各 資金の1/10目安）** 利確+3%/逆指値-10%/最長10日")
+            mn = margin_note(list(c.ticker))
             for r in c.itertuples():
-                lines.append(f"・{r.ticker} {r.name} 25日線乖離{r.d_ma25:+.1%} https://kabutan.jp/stock/news?code={r.ticker[:4]}")
+                lines.append(f"・{r.ticker} {r.name} 25日線乖離{r.d_ma25:+.1%}{mn[r.ticker]} https://kabutan.jp/stock/news?code={r.ticker[:4]}")
                 keep.append({"ticker": r.ticker, "name": r.name, "signal_date": last.strftime("%Y-%m-%d"), "buy_date": today, "tp": 0.03, "strategy": "crash"})
     lines.append(f"市場: 25日線上の銘柄比率(10日最小) {p.c_brdmin10.iloc[0]:.0%} / 投げ売り比率(10日最大) {p.c_f15max10.iloc[0]:.1%} / 日経 {n225_r1:+.2%}")
+    try: jpx_margin.update()          # 信用残の履歴を毎日蓄積（将来の検証用）
+    except Exception as ex: print("margin update failed", ex)
     state["positions"] = keep; state["last_run"] = today
     lines += summary(state)
     hist.append(top_avg)
