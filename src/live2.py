@@ -158,6 +158,12 @@ def main():
             for r in c.itertuples():
                 lines.append(f"・[{r.why}] {r.ticker} {r.name} 25日線乖離{r.d_ma25:+.1%}{mn[r.ticker]} https://kabutan.jp/stock/news?code={r.ticker[:4]}")
                 keep.append({"ticker": r.ticker, "name": r.name, "signal_date": last.strftime("%Y-%m-%d"), "buy_date": today, "tp": 0.03, "strategy": "crash" if r.why == "市場暴落反発" else "sector"})
+    try:
+        from jq_fetch import get as jqget
+        it = pd.DataFrame(jqget("equities/investor-types", **{"from": (pd.Timestamp(today) - pd.Timedelta(days=60)).strftime("%Y-%m-%d")}))
+        it = it[it.Section == "TokyoNagoya"].sort_values("PubDate").iloc[-1]
+        lines.append(f"投資部門別({it.StDate}〜{it.EnDate}): 外国人 {it.FrgnBal/1e5:+,.0f}億円 / 個人 {it.IndBal/1e5:+,.0f}億円 / 信託銀行 {it.TrstBnkBal/1e5:+,.0f}億円 / 事業法人 {it.BusCoBal/1e5:+,.0f}億円（参考）")
+    except Exception as ex: print("investor types failed", ex)
     lines.append(f"市場: 25日線上の銘柄比率(10日最小) {p.c_brdmin10.iloc[0]:.0%} / 投げ売り比率(10日最大) {p.c_f15max10.iloc[0]:.1%} / 日経 {n225_r1:+.2%}")
     try: jpx_margin.update()          # 信用残の履歴を毎日蓄積（将来の検証用）
     except Exception as ex: print("margin update failed", ex)
