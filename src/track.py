@@ -15,16 +15,19 @@ def fill_prices(state, frames):
             pos["exit_price"], pos["exit_date"] = next_open(g, pos["exit_signal_date"])
             if pos["exit_price"] and pos.get("entry_price"):
                 pos["ret"] = pos["exit_price"] / pos["entry_price"] - 1 - COST
+NAMES = {"weekly": "週次", "crash": "市場暴落反発", "sector": "業種急落反発"}
+def _line(label, r, start):
+    return (f"{label}（{start}〜 確定{len(r)}件）: 勝率 {(r>0).mean():.0%} / 平均 {r.mean():+.2%} / 合計 {r.sum():+.1%} / 最大損失 {r.min():+.1%}")
 def summary(state):
     done = [h for h in state["history"] if h.get("ret") is not None]
     lines = []
     if done:
-        r = np.array([h["ret"] for h in done])
-        start = min(h["entry_date"] for h in done)
-        lines.append(f"📈 **通知通り売買した場合の成績**（{start}〜、確定{len(r)}件）: 勝率 {(r>0).mean():.0%} / 平均 {r.mean():+.2%} / "
-                     f"合計 {r.sum():+.1%}（1銘柄あたり） / 最大損失 {r.min():+.1%}")
-        last = done[-5:]
-        lines.append("　直近: " + " ".join(f"{h['ticker']}{h['ret']:+.1%}" for h in last))
+        r = np.array([h["ret"] for h in done]); start = min(h["entry_date"] for h in done)
+        lines.append("📈 **通知通り売買した場合の成績** " + _line("全体", r, start))
+        for k, nm in NAMES.items():
+            d = [h for h in done if h.get("strategy", "weekly") == k]
+            if d: lines.append("　" + _line(nm, np.array([h["ret"] for h in d]), min(h["entry_date"] for h in d)))
+        lines.append("　直近: " + " ".join(f"{h['ticker']}{h['ret']:+.1%}" for h in done[-5:]))
     else:
         lines.append("📈 通知通り売買した場合の成績: 確定トレードはまだありません")
     op = [p for p in state["positions"] if p.get("pnl") is not None]

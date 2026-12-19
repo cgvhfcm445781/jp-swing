@@ -19,10 +19,10 @@ from wf_global import GK
 from track import fill_prices, summary
 from live import discord
 import jpx_margin
-P = dict(gate_q=0.70, k=3, min_val=1e9, take_profit=0.03, stop_loss=0.10, max_hold=10)
+P = dict(k=3, min_val=1e9, max_vol=0.03, take_profit=0.03, stop_loss=0.10, max_hold=10)
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 STATE = os.path.join(ROOT, "state", "positions2.json"); HIST = os.path.join(ROOT, "state", "score_hist.json")
-MODEL = os.path.join(ROOT, "models", "lgb_x3.txt")
+MODEL = os.path.join(ROOT, "models", "lgb_weekly.txt")
 def build_live_panel(today):
     days = calendar((pd.Timestamp(today) - pd.Timedelta(days=480)).strftime("%Y-%m-%d"), today)
     prev = [d for d in days if d < today]
@@ -46,6 +46,9 @@ def build_live_panel(today):
     e = build_events(load_fins()); e.to_parquet("data/events.parquet")
     from jq_model import add_events
     p = add_events(p)
+    import tdnet_live, tdnet_feats
+    tdnet_live.update(today)
+    p = p.merge(tdnet_feats.build(p[["ticker", "date"]]), on=["ticker", "date"], how="left")
     g = gfetch(period="1y"); f = global_feats(g)
     keep = [f"{k}_r1" for k in GK] + [f"{k}_r5" for k in ["spx","sox","usdjpy","nifty","us10y","oil"]] + ["vix_lvl","vix_chg"]
     on = align_to_jp(f[keep], [pd.Timestamp(today)])          # 今朝までに確定した海外データ
@@ -79,11 +82,11 @@ def main():
     hist = json.load(open(HIST)) if os.path.exists(HIST) else []
     p, last, on = build_live_panel(today)
     booster = lgb.Booster(model_file=MODEL); F = booster.feature_name()
-    p["score"] = booster.predict(p[F]); q = p[p.val20 > P["min_val"]].sort_values("score", ascending=False)
-    top_avg = float(q.score.head(P["k"]).mean()); thr = float(np.quantile(hist, P["gate_q"])) if len(hist) >= 60 else np.inf
+    p["score"] = booster.predict(p[F]); q = p[(p.val20 > P["min_val"]) & (p.vol20 < P["max_vol"])].sort_values("score", ascending=False)
+    top_avg = float(q.score.head(P["k"]).mean())
     lines = [f"🌅 **朝の売買通知 {today}**（前日終値 {last:%m/%d} 基準）",
              f"前夜: S&P500 {on['spx_r1'].iloc[0]:+.2%} / SOX {on['sox_r1'].iloc[0]:+.2%} / ドル円 {on['usdjpy_r1'].iloc[0]:+.2%} / VIX {on['vix_lvl'].iloc[0]:.1f}",
-             f"買い場スコア {top_avg:+.4f}（基準 {thr:+.4f}）"]
+             f"週次モデル 上位3銘柄の予測損益 平均 {top_avg:+.2%}"]
     # ---- 売り判定（前日終値ベース → 寄付で売り）----
     import yfinance as yf
     closes = {r.ticker: r.close for r in p.itertuples()}
@@ -123,20 +126,16 @@ def main():
     wk = pd.Timestamp(today).to_period("W")
     bought_this_week = any(pd.Timestamp(x["signal_date"]).to_period("W") == wk or pd.Timestamp(x.get("buy_date", x["signal_date"])).to_period("W") == wk
                            for x in state["positions"] + state["history"] if x.get("strategy") not in ("crash", "sector"))
-    weekly_on = os.environ.get("WEEKLY_MODEL") == "1"
-    if not weekly_on:
-        lines.append("📝 週次モデル（参考・成績集計なし）上位: " + " / ".join(f"{r.ticker} {r.name}" for r in q.head(3).itertuples())
-                     + ("（買い場スコア基準超え）" if top_avg >= thr else "（基準未満）"))
-    elif not bought_this_week and top_avg >= thr:
-        held = {x["ticker"] for x in keep}; picks = q[~q.ticker.isin(held)].head(P["k"])
-        lines.append("🟢 **寄付で買い（各銘柄 資金の1/6目安）→ 約定後すぐ買値の-10%に逆指値**")
+    weekly_on = os.environ.get("WEEKLY_MODEL", "1") != "0"
+    held = {x["ticker"] for x in keep}
+    if weekly_on and not bought_this_week:
+        picks = q[~q.ticker.isin(held)].head(P["k"])
+        lines.append("🟢 **週次: 寄付で買い（各銘柄 資金の1/6目安）→ 約定後すぐ買値-10%に逆指値** / 終値+3%で翌朝売り / 最長10日")
         mn = margin_note(list(picks.ticker))
         for r in picks.itertuples():
-            lines.append(f"・{r.ticker} {r.name} 前日終値{r.close:,.0f} スコア{r.score:+.3f}{mn[r.ticker]} https://kabutan.jp/stock/news?code={r.ticker[:4]}")
-            # signal_date=前営業日 → 約定は今日の寄付（track.next_openで翌営業日寄付=今日）
-            keep.append({"ticker": r.ticker, "name": r.name, "signal_date": last.strftime("%Y-%m-%d"), "buy_date": today})
-    elif bought_this_week: lines.append("週次モデル: 今週は購入済み")
-    else: lines.append("週次モデル: 買い見送り（買い場スコアが基準未満）")
+            lines.append(f"・{r.ticker} {r.name} 前日終値{r.close:,.0f} 予測{r.score:+.2%}{mn[r.ticker]} https://kabutan.jp/stock/news?code={r.ticker[:4]}")
+            keep.append({"ticker": r.ticker, "name": r.name, "signal_date": last.strftime("%Y-%m-%d"), "buy_date": today, "tp": P["take_profit"], "strategy": "weekly"})
+    elif weekly_on: lines.append("週次: 今週は購入済み")
     # ---- 暴落反発ルール（20年検証済み・年数回）----
     import yfinance as yf
     ix = yf.download(["^N225", "1321.T"], period="1mo", progress=False, auto_adjust=True)["Close"]
