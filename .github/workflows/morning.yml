@@ -1,7 +1,5 @@
 name: morning-signal
-on:
-  schedule:
-    - cron: "50 22 * * 0-4"   # 平日 7:50 JST（米国市場の引け後・東証寄付前）。GitHubの混雑で数分〜数十分遅れることあり
+on:   # 自動実行なし。iPhoneショートカット等からAPI(workflow_dispatch)で起動
   workflow_dispatch:
 permissions:
   contents: write

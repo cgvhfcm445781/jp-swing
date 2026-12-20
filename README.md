@@ -1,4 +1,4 @@
-# 日本株スイング通知（毎朝7:50 → 寄付で売買）
+# 日本株スイング通知（寄付前に実行 → 寄付で売買）
 
 ## 運用中のルール
 ### ① 反発ルール（本命・成績集計の対象）
@@ -48,7 +48,7 @@ J-Quantsの信用残・空売り比率・分足・先物・オプションは現
 1. Settings → Secrets and variables → Actions → Secrets に `JQUANTS_API_KEY`（J-QuantsのAPIキー）と `DISCORD_WEBHOOK_URL`
 2. （任意）リポジトリは**Private推奨**（保有状況・成績が公開されるため）
 3. Actions → morning-signal → Run workflow で動作確認（初回はJ-Quantsのデータ取得で10〜15分）
-4. 以後、平日7:50 JSTに自動実行（休場日はJ-Quantsの取引カレンダーで自動スキップ）
+4. 以後、寄付前（8:00〜8:50頃推奨）にiPhoneショートカット等から workflow_dispatch API で起動（自動実行なし。休場日はJ-Quantsの取引カレンダーで判定し、Discordに「休場日」と通知）
 
 ## 研究用スクリプト
 - 20年検証: `src/fetch.py` → `src/features.py` → `src/final.py`
