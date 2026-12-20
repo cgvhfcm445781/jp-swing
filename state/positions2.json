@@ -1,1 +1,30 @@
-{"positions": [], "history": []}
+{
+ "positions": [
+  {
+   "ticker": "7173.T",
+   "name": "東京きらぼしフィナンシャルグループ",
+   "signal_date": "2026-12-18",
+   "buy_date": "2026-12-21",
+   "tp": 0.03,
+   "strategy": "weekly"
+  },
+  {
+   "ticker": "7389.T",
+   "name": "あいちフィナンシャルグループ",
+   "signal_date": "2026-12-18",
+   "buy_date": "2026-12-21",
+   "tp": 0.03,
+   "strategy": "weekly"
+  },
+  {
+   "ticker": "7337.T",
+   "name": "ひろぎんホールディングス",
+   "signal_date": "2026-12-18",
+   "buy_date": "2026-12-21",
+   "tp": 0.03,
+   "strategy": "weekly"
+  }
+ ],
+ "history": [],
+ "last_run": "2026-12-21"
+}
