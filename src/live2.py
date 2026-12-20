@@ -77,10 +77,10 @@ def margin_note(tickers):
 def main():
     today = os.environ.get("RUN_DATE") or (dt.datetime.utcnow() + dt.timedelta(hours=9)).strftime("%Y-%m-%d")
     if today not in calendar(today, today):
-        print("休場日", today); discord(f"💤 {today} は休場日のため、売買通知はありません"); return
+        print("休場日", today); return
     state = json.load(open(STATE)) if os.path.exists(STATE) else {"positions": [], "history": []}
     if state.get("last_run") == today:
-        print("実行済み"); discord(f"ℹ️ {today} の売買通知は送信済みです（1日1回のみ実行）"); return
+        print("実行済み"); return
     hist = json.load(open(HIST)) if os.path.exists(HIST) else []
     p, last, on = build_live_panel(today)
     booster = lgb.Booster(model_file=MODEL); F = booster.feature_name()
