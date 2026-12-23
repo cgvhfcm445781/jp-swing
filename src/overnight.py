@@ -5,10 +5,10 @@ logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 def global_feats(g):
     f = pd.DataFrame(index=g.index)
     for k in sorted({c[:-2] for c in g.columns}):
-        c = g[f"{k}_c"]
+        c = g[f"{k}_c"].dropna()                     # 銘柄ごとに欠損日を除いてから計算（他市場の営業日でnanにしない）
         f[f"{k}_r1"] = c.pct_change(fill_method=None)
         f[f"{k}_r5"] = c.pct_change(5, fill_method=None)
-    f["vix_lvl"] = g.vix_c; f["vix_chg"] = g.vix_c.diff()
+    v = g.vix_c.dropna(); f["vix_lvl"] = v; f["vix_chg"] = v.diff()
     return f
 def align_to_jp(f, jp_dates):
     """JP日tには、t-1日以前（暦日）の海外データのみ使う（米国引けは日本時間t日の朝）"""

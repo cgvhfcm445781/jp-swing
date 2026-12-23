@@ -1,8 +1,8 @@
-"""毎朝8:15(JST)実行: 前夜の海外指標＋前日までの全銘柄データ → 寄付での売買をDiscord通知
-ルール（バックテスト src/combo_wf.py・src/pick.py と同一）:
-  ・スコア = LightGBM（テクニカル/チャート線/決算/海外指標/業種相対）による「利確3%ルールの期待損益」
-  ・買い: その週まだ買っていない & 上位3銘柄の平均スコア ≥ 過去の日次分布の70%点 → 上位3銘柄を寄付で買い（売買代金10億円以上）
-  ・売り: 前日終値 ≥ 買値+3% → 寄付で売り / 保有10営業日 → 寄付で売り
+"""寄付前に実行: 前夜の海外指標＋前日までの全銘柄データ → 寄付での売買をDiscord通知
+ルール（バックテスト results/trades_weekly_v2.csv と同一）:
+  ・スコア = LightGBM（テクニカル/チャート線/決算/適時開示/海外指標）による「TP3%・SL10%・10日ルールの期待損益」
+  ・買い: 週の最初の営業日の引けで上位3銘柄（売買代金10億円以上・変動率3%未満）→ 翌営業日（通常は火曜）の寄付で買い
+  ・売り: 前日終値 ≥ 買値+3% → 寄付で売り / 逆指値-10% / 保有10営業日 → 寄付で売り
 """
 import os, sys, json, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
@@ -87,7 +87,7 @@ def main():
     p["score"] = booster.predict(p[F]); q = p[(p.val20 > P["min_val"]) & (p.vol20 < P["max_vol"])].sort_values("score", ascending=False)
     top_avg = float(q.score.head(P["k"]).mean())
     lines = [f"🌅 **朝の売買通知 {today}**（前日終値 {last:%m/%d} 基準）",
-             f"前夜: S&P500 {on['spx_r1'].iloc[0]:+.2%} / SOX {on['sox_r1'].iloc[0]:+.2%} / ドル円 {on['usdjpy_r1'].iloc[0]:+.2%} / VIX {on['vix_lvl'].iloc[0]:.1f}",
+             f"前夜: S&P500 {on['spx_r1'].iloc[0]:+.2%} / 日経先物(CME) {on['nkd_r1'].iloc[0]:+.2%} / SOX {on['sox_r1'].iloc[0]:+.2%} / ドル円 {on['usdjpy_r1'].iloc[0]:+.2%} / VIX {on['vix_lvl'].iloc[0]:.1f}",
              f"週次モデル 上位3銘柄の予測損益 平均 {top_avg:+.2%}"]
     # ---- 売り判定（前日終値ベース → 寄付で売り）----
     import yfinance as yf
@@ -125,24 +125,25 @@ def main():
     for pos in keep:
         if "pnl" in pos: lines.append(f"⚪ 保有中 {pos['ticker']} {pos.get('name','')} {pos['held']}日目 {pos['pnl']:+.1%}（逆指値 {pos['stop']:,.0f}円）")
     # ---- 買い判定（週1回・3銘柄）----
-    wk = pd.Timestamp(today).to_period("W")
-    bought_this_week = any(pd.Timestamp(x["signal_date"]).to_period("W") == wk or pd.Timestamp(x.get("buy_date", x["signal_date"])).to_period("W") == wk
+    # バックテストと同じく「週の最初の営業日の引け」で選び、翌営業日（通常は火曜）の寄付で買う
+    wk = last.to_period("W")
+    first_td = min(calendar(wk.start_time.strftime("%Y-%m-%d"), last.strftime("%Y-%m-%d")))
+    is_buy_day = last.strftime("%Y-%m-%d") == first_td
+    bought_this_week = any(pd.Timestamp(x["signal_date"]).to_period("W") == wk
                            for x in state["positions"] + state["history"] if x.get("strategy") not in ("crash", "sector"))
     weekly_on = os.environ.get("WEEKLY_MODEL", "1") != "0"
     held = {x["ticker"] for x in keep}
-    if weekly_on and not bought_this_week:
+    if weekly_on and is_buy_day and not bought_this_week:
         picks = q[~q.ticker.isin(held)].head(P["k"])
         lines.append("🟢 **週次: 寄付で買い（各銘柄 資金の1/6目安）→ 約定後すぐ買値-10%に逆指値** / 終値+3%で翌朝売り / 最長10日")
         mn = margin_note(list(picks.ticker))
         for r in picks.itertuples():
             lines.append(f"・{r.ticker} {r.name} 前日終値{r.close:,.0f} 予測{r.score:+.2%}{mn[r.ticker]} https://kabutan.jp/stock/news?code={r.ticker[:4]}")
             keep.append({"ticker": r.ticker, "name": r.name, "signal_date": last.strftime("%Y-%m-%d"), "buy_date": today, "tp": P["take_profit"], "strategy": "weekly"})
-    elif weekly_on: lines.append("週次: 今週は購入済み")
+    elif weekly_on: lines.append("週次: 今週は購入済み" if bought_this_week else "週次: 買いは週の2営業日目（通常は火曜）の寄付")
     # ---- 暴落反発ルール（20年検証済み・年数回）----
-    import yfinance as yf
-    ix = yf.download(["^N225", "1321.T"], period="1mo", progress=False, auto_adjust=True)["Close"]
-    nr = ix["^N225"].dropna().pct_change().combine_first(ix["1321.T"].dropna().pct_change())
-    n225_r1 = float(nr.get(last, np.nan))
+    etf = bars_hist[bars_hist.Code == "13210"].set_index("Date").AdjC.sort_index()   # 日経225連動ETF(1321)をJ-Quantsから（Yahooの^N225は欠損・遅延あり）
+    n225_r1 = float(etf.pct_change().get(last, np.nan))
     held = {x["ticker"] for x in keep}
     cands = []
     if p.c_f15max10.iloc[0] > 0.05 and p.c_brdmin10.iloc[0] < 0.30 and n225_r1 > 0.015:     # 市場全体の暴落反発
