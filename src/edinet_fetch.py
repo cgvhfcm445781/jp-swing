@@ -18,8 +18,9 @@ def get(url, **params):
     for i in range(5):
         try:
             r = S.get(url, params=params, timeout=60)
+            if r.status_code in (401, 403) or (r.content[:1] == b"{" and '"StatusCode"' in r.text[:40]):
+                sys.exit(f"EDINETエラー（キー未設定・無効の可能性）: {r.text[:200]}")
             if r.status_code == 200: return r
-            if r.status_code in (401, 403): sys.exit(f"認証エラー {r.status_code}: {r.text[:200]}")
         except requests.RequestException: pass
         time.sleep(2 + 3 * i)
     return None
@@ -32,8 +33,9 @@ def fetch_lists(start="2021-11-01"):
         s = d.isoformat()
         if s not in done or d >= today - dt.timedelta(days=3):
             r = get(f"{BASE}/documents.json", date=s, type=2)
-            if r is not None:
-                res = r.json().get("results") or []
+            j = r.json() if r is not None else {}
+            if str(j.get("metadata", {}).get("status")) == "200":
+                res = j.get("results") or []
                 new += [x for x in res if x.get("docTypeCode") in ("350", "360")]
                 if d < today - dt.timedelta(days=3): done.add(s)
             time.sleep(0.2)
